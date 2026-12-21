@@ -5,7 +5,7 @@ export function useLocalStorage<T extends Record<string, unknown>, K extends key
   storage: LocalStorageBrowser<T>,
   key: K,
   defaultValue: T[K]
-): [T[K], (value: T[K]) => void, () => void] {
+): [T[K], (value: T[K]) => void, () => void, (value: T[K]) => void] {
   const [value, setValue] = useState<T[K]>(() => {
     try {
       return storage.get(key) ?? defaultValue;
@@ -35,5 +35,8 @@ export function useLocalStorage<T extends Record<string, unknown>, K extends key
     }
   }, [storage, key, defaultValue]);
 
-  return [value, set, remove];
+  // In-memory update only (e.g. values received from another tab's storage event).
+  const setInMemory = useCallback((newValue: T[K]) => setValue(newValue), []);
+
+  return [value, set, remove, setInMemory];
 }

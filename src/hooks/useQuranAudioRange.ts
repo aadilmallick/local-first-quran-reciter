@@ -41,6 +41,7 @@ export function useQuranAudioRange({
       await Promise.resolve();
       if (fetchId !== fetchCount.current) return;
 
+      setAllAyahs([]);
       setIsLoading(true);
       setError(null);
 

@@ -42,7 +42,7 @@ export default function App() {
           {error && (
             <button
               onClick={refetch}
-              className="w-full py-2 rounded-lg bg-red-50 text-red-600 text-sm hover:bg-red-100 transition-colors"
+              className="w-full py-2 rounded-lg bg-red-50 text-red-700 text-sm hover:bg-red-100 dark:bg-red-950/60 dark:text-red-300 dark:hover:bg-red-900/60 transition-colors"
             >
               Retry loading audio
             </button>
@@ -52,9 +52,9 @@ export default function App() {
       controlsPanel={
         <>
           <CurrentLoopCard onSave={saveLoop} />
-          <hr className="border-stone-100" />
+          <hr className="border-stone-100 dark:border-stone-800" />
           <AudioControls player={player} totalAyahs={ayahs.length} />
-          <hr className="border-stone-100" />
+          <hr className="border-stone-100 dark:border-stone-800" />
           <MemorizationControls />
         </>
       }
