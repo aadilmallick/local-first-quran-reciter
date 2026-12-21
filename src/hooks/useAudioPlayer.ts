@@ -307,6 +307,14 @@ export function useAudioPlayer(ayahs: AyahAudio[]): UseAudioPlayerResult {
       setDuration(0);
       setIsBismillahPlaying(isBismillahPlayingRef.current);
     };
+    // Fired when the source is unloaded (surah/reciter switch): drop stale timing
+    // so Media Session position state and seek controls are cleared.
+    const onEmptied = () => {
+      setCurrentTime(0);
+      setDuration(0);
+      setIsBuffering(false);
+      setIsBismillahPlaying(false);
+    };
     const onWaiting = () => setIsBuffering(true);
     const onCanPlay = () => setIsBuffering(false);
     const onLoadedMetadata = () => {
@@ -347,6 +355,7 @@ export function useAudioPlayer(ayahs: AyahAudio[]): UseAudioPlayerResult {
 
     audio.addEventListener("ended", onEnded);
     audio.addEventListener("loadstart", onLoadStart);
+    audio.addEventListener("emptied", onEmptied);
     audio.addEventListener("loadedmetadata", onLoadedMetadata);
     audio.addEventListener("waiting", onWaiting);
     audio.addEventListener("canplay", onCanPlay);
@@ -360,6 +369,7 @@ export function useAudioPlayer(ayahs: AyahAudio[]): UseAudioPlayerResult {
     return () => {
       audio.removeEventListener("ended", onEnded);
       audio.removeEventListener("loadstart", onLoadStart);
+      audio.removeEventListener("emptied", onEmptied);
       audio.removeEventListener("loadedmetadata", onLoadedMetadata);
       audio.removeEventListener("waiting", onWaiting);
       audio.removeEventListener("canplay", onCanPlay);
@@ -451,6 +461,23 @@ export function useAudioPlayer(ayahs: AyahAudio[]): UseAudioPlayerResult {
     setCurrentAyahIndex(0);
   }, [clearBismillahState, clearPauseTimer, setCurrentAyahIndex, setIsPlaying]);
 
+  // Replay the given ayah from the start, reloading the source if the element
+  // currently holds something else (e.g. the Bismillah clip).
+  const restartAyah = useCallback(
+    (url: string) => {
+      const audio = audioRef.current;
+      if (!audio) return;
+      if (lastLoadedUrlRef.current !== url) {
+        loadSourceOnAudio(url);
+      } else {
+        audio.currentTime = 0;
+      }
+      setCurrentTime(0);
+      if (isPlayingRef.current) safePlay(audio);
+    },
+    [loadSourceOnAudio, safePlay],
+  );
+
   const nextAyah = useCallback(() => {
     const list = ayahsRef.current;
     if (list.length === 0) return;
@@ -462,8 +489,7 @@ export function useAudioPlayer(ayahs: AyahAudio[]): UseAudioPlayerResult {
     if (index >= list.length - 1) {
       if (isLoopingRef.current) {
         if (list.length === 1 && audioRef.current) {
-          audioRef.current.currentTime = 0;
-          if (isPlayingRef.current) safePlay(audioRef.current);
+          restartAyah(list[0].audioUrl);
         } else {
           setCurrentAyahIndex(0);
         }
@@ -474,7 +500,7 @@ export function useAudioPlayer(ayahs: AyahAudio[]): UseAudioPlayerResult {
     } else {
       setCurrentAyahIndex(index + 1);
     }
-  }, [clearBismillahState, clearPauseTimer, safePlay, setCurrentAyahIndex, setIsPlaying]);
+  }, [clearBismillahState, clearPauseTimer, restartAyah, setCurrentAyahIndex, setIsPlaying]);
 
   const prevAyah = useCallback(() => {
     const list = ayahsRef.current;
@@ -489,11 +515,9 @@ export function useAudioPlayer(ayahs: AyahAudio[]): UseAudioPlayerResult {
     } else if (isLoopingRef.current && list.length > 1) {
       setCurrentAyahIndex(list.length - 1);
     } else if (audioRef.current) {
-      audioRef.current.currentTime = 0;
-      setCurrentTime(0);
-      if (isPlayingRef.current) safePlay(audioRef.current);
+      restartAyah(list[index].audioUrl);
     }
-  }, [clearBismillahState, clearPauseTimer, safePlay, setCurrentAyahIndex]);
+  }, [clearBismillahState, clearPauseTimer, restartAyah, setCurrentAyahIndex]);
 
   const nextSurah = useCallback(() => {
     playRequestIdRef.current++;

@@ -55,7 +55,7 @@ interface UiSettingsContextValue {
 const UiSettingsContext = createContext<UiSettingsContextValue | null>(null);
 
 export function UiSettingsProvider({ children }: { children: ReactNode }) {
-  const [settings, setSettings] = useLocalStorage(
+  const [settings, setSettings, , setSettingsInMemory] = useLocalStorage(
     uiSettingsStorage,
     STORAGE_KEY,
     DEFAULT,
@@ -88,7 +88,8 @@ export function UiSettingsProvider({ children }: { children: ReactNode }) {
       if (e.key !== STORAGE_KEY) return;
       try {
         const parsed = e.newValue ? (JSON.parse(e.newValue) as UiSettings) : DEFAULT;
-        setSettings({
+        // State-only: the value is already persisted by the originating tab.
+        setSettingsInMemory({
           arabicFontSize: parsed.arabicFontSize ?? DEFAULT.arabicFontSize,
           theme: parsed.theme ?? "system",
         });
@@ -98,7 +99,7 @@ export function UiSettingsProvider({ children }: { children: ReactNode }) {
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, [setSettings]);
+  }, [setSettingsInMemory]);
 
   const setArabicFontSize = useCallback(
     (size: ArabicFontSize) =>

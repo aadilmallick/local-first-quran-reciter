@@ -21,10 +21,16 @@ export function useKeyboardShortcuts(
       const tag = target?.tagName;
       if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
 
-      // prevent keyboard shortcuts when no ayahs are loaded
-      if (totalAyahsRef.current === 0) return;
-
       const { isPlaying } = usePlaybackStore.getState();
+
+      // with no ayahs loaded only allow cancelling (pausing) active playback
+      if (totalAyahsRef.current === 0) {
+        if (e.code === "Space" && isPlaying) {
+          e.preventDefault();
+          playerRef.current.pause();
+        }
+        return;
+      }
 
       // space: play/pause toggle
       if (e.code === "Space") {

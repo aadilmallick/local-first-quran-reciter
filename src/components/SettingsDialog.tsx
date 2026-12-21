@@ -126,6 +126,19 @@ export function SettingsDialog() {
                   role="radiogroup"
                   aria-label="Theme preference"
                   className="grid grid-cols-1 gap-2"
+                  onKeyDown={(e) => {
+                    const keys = ["ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft"];
+                    if (!keys.includes(e.key)) return;
+                    e.preventDefault();
+                    const dir = e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : -1;
+                    const i = THEME_OPTIONS.findIndex((o) => o.value === theme);
+                    const next =
+                      THEME_OPTIONS[(i + dir + THEME_OPTIONS.length) % THEME_OPTIONS.length];
+                    setTheme(next.value);
+                    e.currentTarget
+                      .querySelector<HTMLButtonElement>(`[data-theme-option="${next.value}"]`)
+                      ?.focus();
+                  }}
                 >
                   {THEME_OPTIONS.map(({ value, label, description, icon: Icon }) => {
                     const selected = theme === value;
@@ -139,6 +152,8 @@ export function SettingsDialog() {
                         type="button"
                         role="radio"
                         aria-checked={selected}
+                        tabIndex={selected ? 0 : -1}
+                        data-theme-option={value}
                         onClick={() => setTheme(value)}
                         className={`flex items-center gap-3 w-full text-left px-3.5 py-2.5 rounded-xl border transition-colors ${
                           selected

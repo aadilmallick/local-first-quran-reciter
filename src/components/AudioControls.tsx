@@ -144,7 +144,7 @@ export function AudioControls({ player, totalAyahs }: Props) {
             }
             e.currentTarget.blur();
           }}
-          disabled={totalAyahs === 0}
+          disabled={totalAyahs === 0 && !isPlaying}
           className="p-3 rounded-full bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400 dark:text-stone-950 disabled:opacity-30 shadow-md transition-colors"
           title={isPlaying ? "Pause (Space)" : "Play (Space)"}
           aria-label={isPlaying ? "Pause" : "Play"}
@@ -154,7 +154,6 @@ export function AudioControls({ player, totalAyahs }: Props) {
 
         <button
           onClick={(e) => { stop(); e.currentTarget.blur(); }}
-          disabled={totalAyahs === 0}
           className="p-2 rounded-full text-stone-600 hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-stone-800 disabled:opacity-30 transition-colors"
           title="Stop"
           aria-label="Stop"
