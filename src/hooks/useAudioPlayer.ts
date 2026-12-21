@@ -220,6 +220,8 @@ export function useAudioPlayer(ayahs: AyahAudio[]): UseAudioPlayerResult {
 
     if (wasPlaying) {
       safePlay(audio);
+    } else {
+      audio.pause();
     }
 
     preloadNextAyah();
