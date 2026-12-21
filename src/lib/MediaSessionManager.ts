@@ -56,8 +56,28 @@ export class MediaSessionManager {
         }
     }
 
+    clearHandler(action: MediaSessionAction) {
+        this.setHandler(action, null);
+    }
+
     static isAPIAvailable() {
         return typeof navigator !== "undefined" && "mediaSession" in navigator;
+    }
+
+    static configureAudioSession() {
+        if (typeof navigator === "undefined" || !("audioSession" in navigator)) {
+            return;
+        }
+        try {
+            const audioSession = (
+                navigator as Navigator & { audioSession?: { type: string } }
+            ).audioSession;
+            if (audioSession) {
+                audioSession.type = "playback";
+            }
+        } catch {
+            // Ignore unsupported or read-only audioSession implementations
+        }
     }
 
     onPlay(cb: MediaSessionActionHandler) {
@@ -94,6 +114,11 @@ export class MediaSessionManager {
 
     destroy() {
         navigator.mediaSession.metadata = null;
+        try {
+            navigator.mediaSession.playbackState = "none";
+        } catch {
+            // Ignore browsers that reject "none"
+        }
         this.setPositionState();
         this.setHandler("play", null);
         this.setHandler("pause", null);

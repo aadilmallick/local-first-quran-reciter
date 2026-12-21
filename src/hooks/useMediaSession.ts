@@ -40,8 +40,6 @@ type PlayerActions = Pick<
     | "stop"
     | "nextAyah"
     | "prevAyah"
-    | "nextSurah"
-    | "prevSurah"
     | "seekTo"
 >;
 
@@ -54,16 +52,16 @@ export const useMediaSession = (audioPlayerResult: UseAudioPlayerResult) => {
     const isPlaying = usePlaybackStore((s) => s.isPlaying);
     const playbackRate = usePlaybackStore((s) => s.playbackRate);
 
-    const { isBismillahPlaying, currentTime, duration } = audioPlayerResult;
+    const {
+        isBismillahPlaying,
+        getPositionState,
+        positionSyncNonce,
+        hasActiveTrack,
+    } = audioPlayerResult;
     const currentAyahNumber = startAyah + currentAyahIndex;
 
     const mediaSessionManagerRef = useRef<MediaSessionManager | null>(null);
     const lastMetadataKeyRef = useRef<string>("");
-    const lastPositionSyncRef = useRef<{ time: number; duration: number; rate: number }>({
-        time: -1,
-        duration: -1,
-        rate: -1,
-    });
     const playerActionsRef = useRef<PlayerActions | null>(null);
 
     useLayoutEffect(() => {
@@ -73,8 +71,6 @@ export const useMediaSession = (audioPlayerResult: UseAudioPlayerResult) => {
             stop: audioPlayerResult.stop,
             nextAyah: audioPlayerResult.nextAyah,
             prevAyah: audioPlayerResult.prevAyah,
-            nextSurah: audioPlayerResult.nextSurah,
-            prevSurah: audioPlayerResult.prevSurah,
             seekTo: audioPlayerResult.seekTo,
         };
     });
@@ -83,6 +79,8 @@ export const useMediaSession = (audioPlayerResult: UseAudioPlayerResult) => {
     // another tab or app take over the OS / CarPlay transport controls.
     useEffect(() => {
         if (!MediaSessionManager.isAPIAvailable()) return;
+
+        MediaSessionManager.configureAudioSession();
 
         const state = usePlaybackStore.getState();
         const initialAyah = state.startAyah + state.currentAyahIndex;
@@ -113,23 +111,20 @@ export const useMediaSession = (audioPlayerResult: UseAudioPlayerResult) => {
         manager.onStop(() => {
             playerActionsRef.current?.stop();
         });
-        // Track buttons (next/back) move forward/backward one ayah
+        // On iOS Safari / Lock Screen / CarPlay (MPRemoteCommandCenter), registering
+        // seekbackward/seekforward hides previoustrack/nexttrack and replaces them with
+        // +/-10s skip buttons. Explicitly clear seek handlers so track buttons stay visible.
+        manager.clearHandler("seekbackward");
+        manager.clearHandler("seekforward");
         manager.onPreviousTrack(() => {
             playerActionsRef.current?.prevAyah();
         });
         manager.onNextTrack(() => {
             playerActionsRef.current?.nextAyah();
         });
-        // Skip buttons (seek backward/forward) move to previous/next surah
-        manager.onSeekBackward(() => {
-            playerActionsRef.current?.prevSurah();
-        });
-        manager.onSeekForward(() => {
-            playerActionsRef.current?.nextSurah();
-        });
         manager.onSeekTo((details) => {
             if (typeof details.seekTime === "number") {
-                playerActionsRef.current?.seekTo(details.seekTime);
+                playerActionsRef.current?.seekTo(details.seekTime, details.fastSeek);
             }
         });
 
@@ -172,34 +167,16 @@ export const useMediaSession = (audioPlayerResult: UseAudioPlayerResult) => {
         m.setState(isPlaying ? "playing" : "paused");
     }, [isPlaying]);
 
-    // Sync position state so CarPlay / Lock Screen progress bar stays accurate without spamming updates.
+    // Sync position state only on discrete media events (metadata, seek, play/pause, ratechange)
+    // and never clear it transiently while switching tracks so CarPlay's scrubber does not flicker.
     useEffect(() => {
         const m = mediaSessionManagerRef.current;
         if (!m) return;
-        if (!Number.isFinite(duration) || duration <= 0) {
+        const pos = getPositionState();
+        if (pos) {
+            m.setPositionState(pos);
+        } else if (!hasActiveTrack) {
             m.setPositionState();
-            lastPositionSyncRef.current = { time: -1, duration: -1, rate: -1 };
-            return;
         }
-        const prev = lastPositionSyncRef.current;
-        const timeDelta = Math.abs(currentTime - prev.time);
-        const shouldSync =
-            prev.duration !== duration ||
-            prev.rate !== playbackRate ||
-            !isPlaying ||
-            timeDelta >= 1 ||
-            currentTime < prev.time;
-        if (!shouldSync) return;
-
-        lastPositionSyncRef.current = {
-            time: currentTime,
-            duration,
-            rate: playbackRate,
-        };
-        m.setPositionState({
-            duration,
-            playbackRate,
-            position: currentTime,
-        });
-    }, [currentTime, duration, playbackRate, isPlaying]);
+    }, [positionSyncNonce, playbackRate, isPlaying, hasActiveTrack, getPositionState]);
 };

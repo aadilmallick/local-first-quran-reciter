@@ -3,6 +3,11 @@ import type { AyahAudio } from "../types/quran";
 import { usePlaybackStore } from "../store/playbackStore";
 import bismillahUrl from "../assets/Bismillah.mp3";
 
+export interface UseAudioPlayerOptions {
+  isLoading?: boolean;
+  loadError?: string | null;
+}
+
 export interface UseAudioPlayerResult {
   play: () => void;
   pause: () => void;
@@ -11,23 +16,28 @@ export interface UseAudioPlayerResult {
   prevAyah: () => void;
   nextSurah: () => void;
   prevSurah: () => void;
-  seekTo: (timeSeconds: number) => void;
+  seekTo: (timeSeconds: number, fastSeek?: boolean) => void;
   setCurrentIndex: (index: number) => void;
+  getPositionState: () => MediaPositionState | null;
+  positionSyncNonce: number;
+  hasActiveTrack: boolean;
   isBuffering: boolean;
   isBismillahPlaying: boolean;
   currentTime: number;
   duration: number;
 }
 
-export function useAudioPlayer(ayahs: AyahAudio[]): UseAudioPlayerResult {
+export function useAudioPlayer(
+  ayahs: AyahAudio[],
+  options?: UseAudioPlayerOptions,
+): UseAudioPlayerResult {
+  const isLoading = options?.isLoading ?? false;
+  const loadError = options?.loadError ?? null;
+
   const currentAyahIndex = usePlaybackStore((s) => s.currentAyahIndex);
   const isPlaying = usePlaybackStore((s) => s.isPlaying);
-  const isLoopingRange = usePlaybackStore((s) => s.isLoopingRange);
-  const repeatEachAyah = usePlaybackStore((s) => s.repeatEachAyah);
-  const pauseBetweenAyahsMs = usePlaybackStore((s) => s.pauseBetweenAyahsMs);
   const playbackRate = usePlaybackStore((s) => s.playbackRate);
   const volume = usePlaybackStore((s) => s.volume);
-  const playBismillah = usePlaybackStore((s) => s.playBismillah);
   const setCurrentAyahIndex = usePlaybackStore((s) => s.setCurrentAyahIndex);
   const setIsPlaying = usePlaybackStore((s) => s.setIsPlaying);
   const storeNextSurah = usePlaybackStore((s) => s.nextSurah);
@@ -53,7 +63,8 @@ export function useAudioPlayer(ayahs: AyahAudio[]): UseAudioPlayerResult {
 
   const isBismillahPlayingRef = useRef(false);
   const afterBismillahRef = useRef<(() => void) | null>(null);
-  const isSwitchingSourceRef = useRef(false);
+  const expectedPauseCountRef = useRef(0);
+  const isWaitingForAyahsRef = useRef(false);
   const lastLoadedUrlRef = useRef<string | null>(null);
   const playRequestIdRef = useRef(0);
 
@@ -65,29 +76,18 @@ export function useAudioPlayer(ayahs: AyahAudio[]): UseAudioPlayerResult {
   const [isBismillahPlaying, setIsBismillahPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [positionSyncNonce, setPositionSyncNonce] = useState(0);
 
-  // Stable refs for use inside async/event callbacks — synced synchronously after every render.
+  // Always keep ayahsRef aligned synchronously after render; store fields are read
+  // live via usePlaybackStore.getState() inside callbacks and DOM listeners.
   const ayahsRef = useRef(ayahs);
-  const currentIndexRef = useRef(currentAyahIndex);
-  const isLoopingRef = useRef(isLoopingRange);
-  const repeatEachRef = useRef(repeatEachAyah);
-  const pauseMsRef = useRef(pauseBetweenAyahsMs);
-  const playbackRateRef = useRef(playbackRate);
-  const volumeRef = useRef(volume);
-  const isPlayingRef = useRef(isPlaying);
-  const playBismillahRef = useRef(playBismillah);
-
   useLayoutEffect(() => {
     ayahsRef.current = ayahs;
-    currentIndexRef.current = currentAyahIndex;
-    isLoopingRef.current = isLoopingRange;
-    repeatEachRef.current = repeatEachAyah;
-    pauseMsRef.current = pauseBetweenAyahsMs;
-    playbackRateRef.current = playbackRate;
-    volumeRef.current = volume;
-    isPlayingRef.current = isPlaying;
-    playBismillahRef.current = playBismillah;
   });
+
+  const bumpPositionSync = useCallback(() => {
+    setPositionSyncNonce((n) => n + 1);
+  }, []);
 
   const clearPauseTimer = useCallback(() => {
     if (pauseTimerRef.current) {
@@ -103,39 +103,126 @@ export function useAudioPlayer(ayahs: AyahAudio[]): UseAudioPlayerResult {
     setIsBismillahPlaying(false);
   }, []);
 
+  // Track internal pause() calls with a counter instead of a microtask flag:
+  // browsers queue the "pause" event as a macrotask after microtasks drain.
+  const pauseAudioInternally = useCallback((audio: HTMLAudioElement) => {
+    if (!audio.paused) {
+      expectedPauseCountRef.current += 1;
+    }
+    audio.pause();
+  }, []);
+
   const safePlay = useCallback(
     (audio: HTMLAudioElement) => {
       const requestId = ++playRequestIdRef.current;
-      audio.playbackRate = playbackRateRef.current;
-      audio.volume = volumeRef.current;
-      audio.play().catch((err: unknown) => {
-        if (requestId !== playRequestIdRef.current) return;
-        if (err instanceof DOMException && err.name === "AbortError") return;
-        setIsPlaying(false);
-      });
+      const state = usePlaybackStore.getState();
+      audio.playbackRate = state.playbackRate;
+      audio.volume = state.volume;
+      if (audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) {
+        setIsBuffering(true);
+      }
+      const playPromise = audio.play();
+      if (!playPromise || typeof playPromise.then !== "function") {
+        return;
+      }
+      playPromise
+        .then(() => {
+          if (requestId !== playRequestIdRef.current) {
+            if (!usePlaybackStore.getState().isPlaying) {
+              pauseAudioInternally(audio);
+            }
+            return;
+          }
+          setIsBuffering(false);
+          bumpPositionSync();
+        })
+        .catch((err: unknown) => {
+          if (requestId !== playRequestIdRef.current) return;
+          const errName = (err as { name?: string } | null)?.name;
+          if (errName === "AbortError") return;
+          setIsBuffering(false);
+          setIsPlaying(false);
+          bumpPositionSync();
+        });
     },
-    [setIsPlaying],
+    [bumpPositionSync, pauseAudioInternally, setIsPlaying],
   );
 
-  const loadSourceOnAudio = useCallback(
-    (url: string) => {
+  const loadSourceOnAudio = useCallback((url: string) => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    const state = usePlaybackStore.getState();
+    isWaitingForAyahsRef.current = false;
+    if (lastLoadedUrlRef.current !== url || !audio.getAttribute("src")) {
+      audio.src = url;
+      lastLoadedUrlRef.current = url;
+    }
+    audio.playbackRate = state.playbackRate;
+    audio.volume = state.volume;
+  }, []);
+
+  const preloadNextAyah = useCallback((currentIndex: number) => {
+    const preloader = preloadAudioRef.current;
+    const list = ayahsRef.current;
+    if (!preloader || list.length <= 1) return;
+    const { isLoopingRange } = usePlaybackStore.getState();
+    const nextIdx =
+      currentIndex < list.length - 1 ? currentIndex + 1 : isLoopingRange ? 0 : -1;
+    if (nextIdx < 0) return;
+    const nextUrl = list[nextIdx]?.audioUrl;
+    if (!nextUrl || preloader.getAttribute("src") === nextUrl) return;
+    preloader.src = nextUrl;
+  }, []);
+
+  // Activate an ayah synchronously within the caller's turn so iOS Safari and
+  // CarPlay MediaSession handlers keep their user-gesture activation token.
+  const activateAyah = useCallback(
+    (
+      list: AyahAudio[],
+      index: number,
+      shouldPlay: boolean,
+      forceRestart = false,
+    ) => {
       const audio = audioRef.current;
-      if (!audio) return;
-      isSwitchingSourceRef.current = true;
-      try {
-        audio.src = url;
-        lastLoadedUrlRef.current = url;
-        audio.playbackRate = playbackRateRef.current;
-        audio.volume = volumeRef.current;
-      } finally {
-        // Defer clearing the flag by one microtask so synchronous 'pause' events
-        // fired during the src swap don't flip isPlaying to false.
-        queueMicrotask(() => {
-          isSwitchingSourceRef.current = false;
-        });
+      const ayah = list[index];
+      if (!audio || !ayah || !ayah.audioUrl) return;
+
+      isWaitingForAyahsRef.current = false;
+      const sameUrl =
+        lastLoadedUrlRef.current === ayah.audioUrl &&
+        Boolean(audio.getAttribute("src"));
+
+      if (!sameUrl) {
+        loadSourceOnAudio(ayah.audioUrl);
+        setCurrentTime(0);
+        setDuration(0);
+      } else if (forceRestart) {
+        try {
+          audio.currentTime = 0;
+        } catch {
+          // Ignore InvalidStateError if media is not seekable yet
+        }
+        setCurrentTime(0);
+        bumpPositionSync();
       }
+
+      if (shouldPlay) {
+        safePlay(audio);
+      } else {
+        playRequestIdRef.current++;
+        pauseAudioInternally(audio);
+        bumpPositionSync();
+      }
+
+      preloadNextAyah(index);
     },
-    [],
+    [
+      bumpPositionSync,
+      loadSourceOnAudio,
+      pauseAudioInternally,
+      preloadNextAyah,
+      safePlay,
+    ],
   );
 
   const startBismillahThen = useCallback(
@@ -154,19 +241,6 @@ export function useAudioPlayer(ayahs: AyahAudio[]): UseAudioPlayerResult {
     [loadSourceOnAudio, safePlay],
   );
 
-  const preloadNextAyah = useCallback(() => {
-    const preloader = preloadAudioRef.current;
-    const list = ayahsRef.current;
-    if (!preloader || list.length <= 1) return;
-    const idx = currentIndexRef.current;
-    const nextIdx =
-      idx < list.length - 1 ? idx + 1 : isLoopingRef.current ? 0 : -1;
-    if (nextIdx < 0) return;
-    const nextUrl = list[nextIdx]?.audioUrl;
-    if (!nextUrl || preloader.getAttribute("src") === nextUrl) return;
-    preloader.src = nextUrl;
-  }, []);
-
   useEffect(() => {
     if (audioRef.current) {
       audioRef.current.playbackRate = playbackRate;
@@ -179,95 +253,115 @@ export function useAudioPlayer(ayahs: AyahAudio[]): UseAudioPlayerResult {
     }
   }, [volume]);
 
-  // Load the current ayah whenever currentAyahIndex or ayahs changes.
+  // Sync audio element when ayahs load/unload or currentAyahIndex changes outside
+  // imperative navigation (e.g. initial load, range edit, saved loop load).
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
 
     if (ayahs.length === 0) {
-      // During a surah/reciter switch, pause silently while keeping isPlaying intact
-      // so playback resumes automatically once the new surah loads.
+      // Keep the existing src attached during surah/reciter switches so iOS Safari
+      // and CarPlay do not relinquish the active AVAudioSession / Now Playing lock.
       playRequestIdRef.current++;
       clearPauseTimer();
       isBismillahPlayingRef.current = false;
       afterBismillahRef.current = null;
-      isSwitchingSourceRef.current = true;
-      audio.pause();
-      audio.removeAttribute("src");
-      audio.load();
-      lastLoadedUrlRef.current = null;
-      if (preloadAudioRef.current) {
-        preloadAudioRef.current.removeAttribute("src");
+      isWaitingForAyahsRef.current = true;
+      pauseAudioInternally(audio);
+      if (loadError && !isLoading) {
+        setIsPlaying(false);
       }
-      queueMicrotask(() => {
-        isSwitchingSourceRef.current = false;
-      });
       return;
     }
 
     const ayah = ayahs[currentAyahIndex];
     if (!ayah || !ayah.audioUrl) return;
 
-    const wasPlaying = isPlayingRef.current && !isPausingRef.current;
+    const alreadyLoaded =
+      lastLoadedUrlRef.current === ayah.audioUrl &&
+      Boolean(audio.getAttribute("src")) &&
+      !isWaitingForAyahsRef.current &&
+      !isBismillahPlayingRef.current;
+    if (alreadyLoaded) {
+      preloadNextAyah(currentAyahIndex);
+      return;
+    }
+
+    const wasPlaying = usePlaybackStore.getState().isPlaying && !isPausingRef.current;
     isBismillahPlayingRef.current = false;
     afterBismillahRef.current = null;
+    isWaitingForAyahsRef.current = false;
 
-    if (lastLoadedUrlRef.current !== ayah.audioUrl) {
+    if (lastLoadedUrlRef.current !== ayah.audioUrl || !audio.getAttribute("src")) {
       loadSourceOnAudio(ayah.audioUrl);
     } else {
-      audio.currentTime = 0;
+      try {
+        audio.currentTime = 0;
+      } catch {
+        // Ignore InvalidStateError if media is not seekable yet
+      }
     }
 
     if (wasPlaying) {
       safePlay(audio);
     } else {
-      audio.pause();
+      pauseAudioInternally(audio);
     }
 
-    preloadNextAyah();
+    preloadNextAyah(currentAyahIndex);
   }, [
     currentAyahIndex,
     ayahs,
+    isLoading,
+    loadError,
     clearPauseTimer,
     loadSourceOnAudio,
+    pauseAudioInternally,
     preloadNextAyah,
     safePlay,
+    setIsPlaying,
   ]);
 
   const advanceAyah = useCallback(() => {
     const currentAyahs = ayahsRef.current;
     if (currentAyahs.length === 0) return;
-    const index = currentIndexRef.current;
+    const {
+      currentAyahIndex: index,
+      isLoopingRange,
+      isPlaying: playing,
+      playBismillah,
+    } = usePlaybackStore.getState();
 
     if (index >= currentAyahs.length - 1) {
-      if (isLoopingRef.current) {
+      if (isLoopingRange) {
         repeatCountRef.current = 0;
-        if (playBismillahRef.current) {
+        if (playBismillah && playing) {
           startBismillahThen(() => {
-            const firstAyah = ayahsRef.current[0];
+            if (!usePlaybackStore.getState().isPlaying) return;
+            const list = ayahsRef.current;
+            const firstAyah = list[0];
             if (!firstAyah || !audioRef.current) return;
-            if (currentIndexRef.current === 0) {
-              loadSourceOnAudio(firstAyah.audioUrl);
-              safePlay(audioRef.current);
-            } else {
+            if (usePlaybackStore.getState().currentAyahIndex !== 0) {
               setCurrentAyahIndex(0);
             }
+            activateAyah(list, 0, true, true);
           });
-        } else if (currentAyahs.length === 1 && audioRef.current) {
-          audioRef.current.currentTime = 0;
-          if (isPlayingRef.current) safePlay(audioRef.current);
         } else {
           setCurrentAyahIndex(0);
+          activateAyah(currentAyahs, 0, playing, true);
         }
       } else {
         setIsPlaying(false);
         setCurrentAyahIndex(0);
+        activateAyah(currentAyahs, 0, false, true);
       }
     } else {
       repeatCountRef.current = 0;
-      setCurrentAyahIndex(index + 1);
+      const nextIdx = index + 1;
+      setCurrentAyahIndex(nextIdx);
+      activateAyah(currentAyahs, nextIdx, playing, true);
     }
-  }, [loadSourceOnAudio, safePlay, setCurrentAyahIndex, setIsPlaying, startBismillahThen]);
+  }, [activateAyah, setCurrentAyahIndex, setIsPlaying, startBismillahThen]);
 
   useEffect(() => {
     const audio = audioRef.current!;
@@ -282,21 +376,32 @@ export function useAudioPlayer(ayahs: AyahAudio[]): UseAudioPlayerResult {
 
       if (isPausingRef.current) return;
 
-      if (repeatCountRef.current < repeatEachRef.current - 1) {
+      const { repeatEachAyah, pauseBetweenAyahsMs, isPlaying: playing } =
+        usePlaybackStore.getState();
+
+      if (repeatCountRef.current < repeatEachAyah - 1) {
         repeatCountRef.current += 1;
-        audio.currentTime = 0;
-        safePlay(audio);
+        try {
+          audio.currentTime = 0;
+        } catch {
+          // Ignore InvalidStateError if media is not seekable yet
+        }
+        setCurrentTime(0);
+        if (playing) {
+          safePlay(audio);
+        }
+        bumpPositionSync();
         return;
       }
 
       repeatCountRef.current = 0;
-      if (pauseMsRef.current > 0) {
+      if (pauseBetweenAyahsMs > 0) {
         isPausingRef.current = true;
         pauseTimerRef.current = setTimeout(() => {
           isPausingRef.current = false;
           pauseTimerRef.current = null;
           advanceAyah();
-        }, pauseMsRef.current);
+        }, pauseBetweenAyahsMs);
       } else {
         advanceAyah();
       }
@@ -306,51 +411,86 @@ export function useAudioPlayer(ayahs: AyahAudio[]): UseAudioPlayerResult {
       setCurrentTime(0);
       setDuration(0);
       setIsBismillahPlaying(isBismillahPlayingRef.current);
+      bumpPositionSync();
     };
-    // Fired when the source is unloaded (surah/reciter switch): drop stale timing
-    // so Media Session position state and seek controls are cleared.
     const onEmptied = () => {
       setCurrentTime(0);
       setDuration(0);
       setIsBuffering(false);
-      setIsBismillahPlaying(false);
+      setIsBismillahPlaying(isBismillahPlayingRef.current);
+      bumpPositionSync();
     };
     const onWaiting = () => setIsBuffering(true);
     const onCanPlay = () => setIsBuffering(false);
     const onLoadedMetadata = () => {
+      // Safari can reset playbackRate to 1 when loading a new source.
+      audio.playbackRate = usePlaybackStore.getState().playbackRate;
       setDuration(Number.isFinite(audio.duration) ? audio.duration : 0);
+      bumpPositionSync();
     };
     const onTimeUpdate = () => setCurrentTime(audio.currentTime);
     const onDurationChange = () => {
       setDuration(Number.isFinite(audio.duration) ? audio.duration : 0);
+      bumpPositionSync();
     };
-    const onSeeked = () => setCurrentTime(audio.currentTime);
+    const onSeeked = () => {
+      setCurrentTime(audio.currentTime);
+      bumpPositionSync();
+    };
+    const onRateChange = () => {
+      bumpPositionSync();
+    };
 
     // Sync external OS / CarPlay / headphone interruptions back to store state.
     const onPlaying = () => {
+      if (audio.paused) return;
       setIsBuffering(false);
-      if (!isPlayingRef.current) setIsPlaying(true);
+      if (!usePlaybackStore.getState().isPlaying) {
+        setIsPlaying(true);
+      }
+      bumpPositionSync();
     };
     const onPause = () => {
+      if (expectedPauseCountRef.current > 0) {
+        expectedPauseCountRef.current -= 1;
+        return;
+      }
       if (
-        isSwitchingSourceRef.current ||
+        !audio.paused ||
         isPausingRef.current ||
+        isWaitingForAyahsRef.current ||
         audio.ended
       ) {
         return;
       }
-      if (isPlayingRef.current) setIsPlaying(false);
+      if (usePlaybackStore.getState().isPlaying) {
+        setIsPlaying(false);
+      }
+      bumpPositionSync();
     };
     const onError = () => {
-      if (isSwitchingSourceRef.current || !lastLoadedUrlRef.current) return;
+      if (
+        isWaitingForAyahsRef.current ||
+        !lastLoadedUrlRef.current ||
+        audio.error?.code === MediaError.MEDIA_ERR_ABORTED
+      ) {
+        return;
+      }
+      const attrSrc = audio.getAttribute("src");
+      if (attrSrc && attrSrc !== lastLoadedUrlRef.current) {
+        return;
+      }
       setIsBuffering(false);
       if (isBismillahPlayingRef.current) {
         const next = afterBismillahRef.current;
         clearBismillahState();
-        next?.();
+        if (usePlaybackStore.getState().isPlaying) {
+          next?.();
+        }
         return;
       }
       setIsPlaying(false);
+      bumpPositionSync();
     };
 
     audio.addEventListener("ended", onEnded);
@@ -362,6 +502,7 @@ export function useAudioPlayer(ayahs: AyahAudio[]): UseAudioPlayerResult {
     audio.addEventListener("timeupdate", onTimeUpdate);
     audio.addEventListener("durationchange", onDurationChange);
     audio.addEventListener("seeked", onSeeked);
+    audio.addEventListener("ratechange", onRateChange);
     audio.addEventListener("playing", onPlaying);
     audio.addEventListener("pause", onPause);
     audio.addEventListener("error", onError);
@@ -376,11 +517,12 @@ export function useAudioPlayer(ayahs: AyahAudio[]): UseAudioPlayerResult {
       audio.removeEventListener("timeupdate", onTimeUpdate);
       audio.removeEventListener("durationchange", onDurationChange);
       audio.removeEventListener("seeked", onSeeked);
+      audio.removeEventListener("ratechange", onRateChange);
       audio.removeEventListener("playing", onPlaying);
       audio.removeEventListener("pause", onPause);
       audio.removeEventListener("error", onError);
     };
-  }, [advanceAyah, clearBismillahState, safePlay, setIsPlaying]);
+  }, [advanceAyah, bumpPositionSync, clearBismillahState, safePlay, setIsPlaying]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -390,20 +532,23 @@ export function useAudioPlayer(ayahs: AyahAudio[]): UseAudioPlayerResult {
       clearPauseTimer();
       requestIdRef.current++;
       if (audio) {
-        audio.pause();
+        pauseAudioInternally(audio);
         audio.removeAttribute("src");
         audio.load();
       }
       if (preloader) {
         preloader.removeAttribute("src");
       }
+      lastLoadedUrlRef.current = null;
     };
-  }, [clearPauseTimer]);
+  }, [clearPauseTimer, pauseAudioInternally]);
 
   const play = useCallback(() => {
     const audio = audioRef.current;
-    if (!audio || ayahsRef.current.length === 0) return;
-    const ayah = ayahsRef.current[currentIndexRef.current];
+    const list = ayahsRef.current;
+    if (!audio || list.length === 0) return;
+    const { currentAyahIndex: index, playBismillah } = usePlaybackStore.getState();
+    const ayah = list[index];
     if (!ayah || !ayah.audioUrl) return;
 
     clearPauseTimer();
@@ -415,68 +560,64 @@ export function useAudioPlayer(ayahs: AyahAudio[]): UseAudioPlayerResult {
       return;
     }
 
-    if (
-      currentIndexRef.current === 0 &&
-      playBismillahRef.current &&
-      audio.currentTime === 0
-    ) {
+    if (index === 0 && playBismillah && audio.currentTime === 0) {
       startBismillahThen(() => {
-        const firstAyah = ayahsRef.current[0];
+        if (!usePlaybackStore.getState().isPlaying) return;
+        const currentList = ayahsRef.current;
+        const firstAyah = currentList[0];
         if (!firstAyah || !audioRef.current) return;
-        loadSourceOnAudio(firstAyah.audioUrl);
-        safePlay(audioRef.current);
+        activateAyah(currentList, 0, true, true);
       });
       return;
     }
 
-    if (lastLoadedUrlRef.current !== ayah.audioUrl) {
-      loadSourceOnAudio(ayah.audioUrl);
-    }
-    safePlay(audio);
-  }, [clearPauseTimer, loadSourceOnAudio, safePlay, setIsPlaying, startBismillahThen]);
+    activateAyah(list, index, true, false);
+  }, [activateAyah, clearPauseTimer, safePlay, setIsPlaying, startBismillahThen]);
 
   const pause = useCallback(() => {
     playRequestIdRef.current++;
     clearPauseTimer();
-    audioRef.current?.pause();
+    if (audioRef.current) {
+      pauseAudioInternally(audioRef.current);
+    }
     setIsPlaying(false);
-  }, [clearPauseTimer, setIsPlaying]);
+    bumpPositionSync();
+  }, [bumpPositionSync, clearPauseTimer, pauseAudioInternally, setIsPlaying]);
 
   const stop = useCallback(() => {
     playRequestIdRef.current++;
     clearPauseTimer();
     clearBismillahState();
-    const audio = audioRef.current;
-    if (audio) {
-      isSwitchingSourceRef.current = true;
-      audio.pause();
-      audio.currentTime = 0;
-      queueMicrotask(() => {
-        isSwitchingSourceRef.current = false;
-      });
-    }
     repeatCountRef.current = 0;
-    setCurrentTime(0);
     setIsPlaying(false);
     setCurrentAyahIndex(0);
-  }, [clearBismillahState, clearPauseTimer, setCurrentAyahIndex, setIsPlaying]);
 
-  // Replay the given ayah from the start, reloading the source if the element
-  // currently holds something else (e.g. the Bismillah clip).
-  const restartAyah = useCallback(
-    (url: string) => {
-      const audio = audioRef.current;
-      if (!audio) return;
-      if (lastLoadedUrlRef.current !== url) {
-        loadSourceOnAudio(url);
+    const audio = audioRef.current;
+    const firstAyah = ayahsRef.current[0];
+    if (audio) {
+      pauseAudioInternally(audio);
+      if (firstAyah?.audioUrl && lastLoadedUrlRef.current !== firstAyah.audioUrl) {
+        loadSourceOnAudio(firstAyah.audioUrl);
+        setDuration(0);
       } else {
-        audio.currentTime = 0;
+        try {
+          audio.currentTime = 0;
+        } catch {
+          // Ignore InvalidStateError if media is not seekable yet
+        }
       }
-      setCurrentTime(0);
-      if (isPlayingRef.current) safePlay(audio);
-    },
-    [loadSourceOnAudio, safePlay],
-  );
+    }
+    setCurrentTime(0);
+    bumpPositionSync();
+  }, [
+    bumpPositionSync,
+    clearBismillahState,
+    clearPauseTimer,
+    loadSourceOnAudio,
+    pauseAudioInternally,
+    setCurrentAyahIndex,
+    setIsPlaying,
+  ]);
 
   const nextAyah = useCallback(() => {
     const list = ayahsRef.current;
@@ -485,22 +626,24 @@ export function useAudioPlayer(ayahs: AyahAudio[]): UseAudioPlayerResult {
     clearBismillahState();
     repeatCountRef.current = 0;
 
-    const index = currentIndexRef.current;
+    const { currentAyahIndex: index, isLoopingRange, isPlaying: playing } =
+      usePlaybackStore.getState();
+
     if (index >= list.length - 1) {
-      if (isLoopingRef.current) {
-        if (list.length === 1 && audioRef.current) {
-          restartAyah(list[0].audioUrl);
-        } else {
-          setCurrentAyahIndex(0);
-        }
+      if (isLoopingRange) {
+        setCurrentAyahIndex(0);
+        activateAyah(list, 0, playing, true);
       } else {
         setIsPlaying(false);
         setCurrentAyahIndex(0);
+        activateAyah(list, 0, false, true);
       }
     } else {
-      setCurrentAyahIndex(index + 1);
+      const nextIdx = index + 1;
+      setCurrentAyahIndex(nextIdx);
+      activateAyah(list, nextIdx, playing, true);
     }
-  }, [clearBismillahState, clearPauseTimer, restartAyah, setCurrentAyahIndex, setIsPlaying]);
+  }, [activateAyah, clearBismillahState, clearPauseTimer, setCurrentAyahIndex, setIsPlaying]);
 
   const prevAyah = useCallback(() => {
     const list = ayahsRef.current;
@@ -509,22 +652,28 @@ export function useAudioPlayer(ayahs: AyahAudio[]): UseAudioPlayerResult {
     clearBismillahState();
     repeatCountRef.current = 0;
 
-    const index = currentIndexRef.current;
+    const { currentAyahIndex: index, isLoopingRange, isPlaying: playing } =
+      usePlaybackStore.getState();
+
     if (index > 0) {
-      setCurrentAyahIndex(index - 1);
-    } else if (isLoopingRef.current && list.length > 1) {
-      setCurrentAyahIndex(list.length - 1);
-    } else if (audioRef.current) {
-      restartAyah(list[index].audioUrl);
+      const prevIdx = index - 1;
+      setCurrentAyahIndex(prevIdx);
+      activateAyah(list, prevIdx, playing, true);
+    } else if (isLoopingRange && list.length > 1) {
+      const lastIdx = list.length - 1;
+      setCurrentAyahIndex(lastIdx);
+      activateAyah(list, lastIdx, playing, true);
+    } else {
+      activateAyah(list, index, playing, true);
     }
-  }, [clearBismillahState, clearPauseTimer, restartAyah, setCurrentAyahIndex]);
+  }, [activateAyah, clearBismillahState, clearPauseTimer, setCurrentAyahIndex]);
 
   const nextSurah = useCallback(() => {
     playRequestIdRef.current++;
     clearPauseTimer();
     clearBismillahState();
     repeatCountRef.current = 0;
-    storeNextSurah({ preservePlaying: isPlayingRef.current });
+    storeNextSurah({ preservePlaying: usePlaybackStore.getState().isPlaying });
   }, [clearBismillahState, clearPauseTimer, storeNextSurah]);
 
   const prevSurah = useCallback(() => {
@@ -532,28 +681,82 @@ export function useAudioPlayer(ayahs: AyahAudio[]): UseAudioPlayerResult {
     clearPauseTimer();
     clearBismillahState();
     repeatCountRef.current = 0;
-    storePrevSurah({ preservePlaying: isPlayingRef.current });
+    storePrevSurah({ preservePlaying: usePlaybackStore.getState().isPlaying });
   }, [clearBismillahState, clearPauseTimer, storePrevSurah]);
 
-  const seekTo = useCallback((timeSeconds: number) => {
-    const audio = audioRef.current;
-    if (!audio || !Number.isFinite(timeSeconds) || !Number.isFinite(audio.duration) || audio.duration <= 0) {
-      return;
-    }
-    const clamped = Math.min(Math.max(0, timeSeconds), audio.duration);
-    audio.currentTime = clamped;
-    setCurrentTime(clamped);
-  }, []);
+  const seekTo = useCallback(
+    (timeSeconds: number, fastSeek = false) => {
+      const audio = audioRef.current;
+      if (
+        !audio ||
+        !Number.isFinite(timeSeconds) ||
+        !Number.isFinite(audio.duration) ||
+        audio.duration <= 0
+      ) {
+        return;
+      }
+      const clamped = Math.min(Math.max(0, timeSeconds), audio.duration);
+      try {
+        if (fastSeek && typeof audio.fastSeek === "function") {
+          audio.fastSeek(clamped);
+        } else {
+          audio.currentTime = clamped;
+        }
+      } catch {
+        // Ignore InvalidStateError if media is not seekable yet
+        return;
+      }
+      setCurrentTime(clamped);
+      bumpPositionSync();
+    },
+    [bumpPositionSync],
+  );
 
   const setCurrentIndex = useCallback(
     (index: number) => {
+      const list = ayahsRef.current;
+      if (list.length === 0) return;
+      const clamped = Math.min(Math.max(0, index), list.length - 1);
       clearPauseTimer();
       clearBismillahState();
       repeatCountRef.current = 0;
-      setCurrentAyahIndex(index);
+      setCurrentAyahIndex(clamped);
+      activateAyah(list, clamped, usePlaybackStore.getState().isPlaying, true);
     },
-    [clearBismillahState, clearPauseTimer, setCurrentAyahIndex],
+    [activateAyah, clearBismillahState, clearPauseTimer, setCurrentAyahIndex],
   );
+
+  const getPositionState = useCallback((): MediaPositionState | null => {
+    const audio = audioRef.current;
+    if (!audio || isWaitingForAyahsRef.current || !lastLoadedUrlRef.current) {
+      return null;
+    }
+    const dur = audio.duration;
+    const pos = audio.currentTime;
+    const rate = usePlaybackStore.getState().playbackRate;
+    if (
+      !Number.isFinite(dur) ||
+      dur <= 0 ||
+      !Number.isFinite(pos) ||
+      !Number.isFinite(rate) ||
+      rate <= 0
+    ) {
+      return null;
+    }
+    return {
+      duration: dur,
+      playbackRate: rate,
+      position: Math.min(Math.max(0, pos), dur),
+    };
+  }, []);
+
+  const effectiveCurrentTime = ayahs.length === 0 ? 0 : currentTime;
+  const effectiveDuration = ayahs.length === 0 ? 0 : duration;
+  const effectiveIsBuffering =
+    ayahs.length === 0 ? Boolean(isLoading && isPlaying) : isBuffering;
+  const effectiveIsBismillahPlaying =
+    ayahs.length === 0 ? false : isBismillahPlaying;
+  const hasActiveTrack = ayahs.length > 0 || Boolean(isLoading && isPlaying);
 
   return useMemo(
     () => ({
@@ -566,10 +769,13 @@ export function useAudioPlayer(ayahs: AyahAudio[]): UseAudioPlayerResult {
       prevSurah,
       seekTo,
       setCurrentIndex,
-      isBuffering,
-      isBismillahPlaying,
-      currentTime,
-      duration,
+      getPositionState,
+      positionSyncNonce,
+      hasActiveTrack,
+      isBuffering: effectiveIsBuffering,
+      isBismillahPlaying: effectiveIsBismillahPlaying,
+      currentTime: effectiveCurrentTime,
+      duration: effectiveDuration,
     }),
     [
       play,
@@ -581,10 +787,13 @@ export function useAudioPlayer(ayahs: AyahAudio[]): UseAudioPlayerResult {
       prevSurah,
       seekTo,
       setCurrentIndex,
-      isBuffering,
-      isBismillahPlaying,
-      currentTime,
-      duration,
+      getPositionState,
+      positionSyncNonce,
+      hasActiveTrack,
+      effectiveIsBuffering,
+      effectiveIsBismillahPlaying,
+      effectiveCurrentTime,
+      effectiveDuration,
     ],
   );
 }

@@ -10,6 +10,7 @@ interface QuranProvider {
   getAyahAudioForSurah(params: {
     surahNumber: number;
     reciterId: string;
+    signal?: AbortSignal;
   }): Promise<AyahAudio[]>;
 }
 

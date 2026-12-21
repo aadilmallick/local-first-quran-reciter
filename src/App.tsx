@@ -26,7 +26,7 @@ export default function App() {
     reciterId: selectedReciter.id,
   });
 
-  const player = useAudioPlayer(ayahs);
+  const player = useAudioPlayer(ayahs, { isLoading, loadError: error });
   useMediaSession(player);
   const { loops, saveLoop, deleteLoop, loadLoop } = useSavedLoops();
   useKeepAwake();
