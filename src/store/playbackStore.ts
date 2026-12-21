@@ -22,8 +22,14 @@ interface PlaybackState {
   playBismillah: boolean;
 }
 
+interface SurahChangeOptions {
+  preservePlaying?: boolean;
+}
+
 interface PlaybackActions {
-  setSelectedSurah: (surah: Surah) => void;
+  setSelectedSurah: (surah: Surah, options?: SurahChangeOptions) => void;
+  nextSurah: (options?: SurahChangeOptions) => void;
+  prevSurah: (options?: SurahChangeOptions) => void;
   setSelectedReciter: (reciter: Reciter) => void;
   setAyahRange: (start: number, end: number) => void;
   setCurrentAyahIndex: (index: number) => void;
@@ -80,15 +86,29 @@ export const usePlaybackStore = create<PlaybackState & PlaybackActions>(
     playBismillah: false,
     ...loadSavedPrefs(),
 
-    setSelectedSurah: (surah) => {
+    setSelectedSurah: (surah, options) => {
       // Always reset range to the entire surah (first to last ayah) — not persisted
-      set({
+      set((s) => ({
         selectedSurah: surah,
         startAyah: 1,
         endAyah: surah.ayahCount,
         currentAyahIndex: 0,
-        isPlaying: false,
-      });
+        isPlaying: options?.preservePlaying ? s.isPlaying : false,
+      }));
+    },
+
+    nextSurah: (options) => {
+      const { selectedSurah, setSelectedSurah } = get();
+      const idx = SURAHS.findIndex((s) => s.number === selectedSurah.number);
+      const next = SURAHS[(idx + 1) % SURAHS.length];
+      setSelectedSurah(next, options);
+    },
+
+    prevSurah: (options) => {
+      const { selectedSurah, setSelectedSurah } = get();
+      const idx = SURAHS.findIndex((s) => s.number === selectedSurah.number);
+      const prev = SURAHS[(idx - 1 + SURAHS.length) % SURAHS.length];
+      setSelectedSurah(prev, options);
     },
 
     setSelectedReciter: (reciter) => {
@@ -154,7 +174,8 @@ export const usePlaybackStore = create<PlaybackState & PlaybackActions>(
         ...(prefs.pauseBetweenAyahsMs !== undefined ? { pauseBetweenAyahsMs: prefs.pauseBetweenAyahsMs } : {}),
         ...(prefs.showArabic !== undefined ? { showArabic: prefs.showArabic } : {}),
         ...(prefs.showTranslation !== undefined ? { showTranslation: prefs.showTranslation } : {}),
-      ...(prefs.volume !== undefined ? { volume: prefs.volume } : {}),
+        ...(prefs.volume !== undefined ? { volume: prefs.volume } : {}),
+        ...(prefs.playBismillah !== undefined ? { playBismillah: prefs.playBismillah } : {}),
       });
     },
   })

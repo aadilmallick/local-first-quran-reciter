@@ -19,35 +19,35 @@ export function AyahRangeSelector() {
 
   return (
     <div className="flex flex-col gap-2">
-      <label className="text-sm font-semibold text-stone-600 uppercase tracking-wide">
+      <label className="text-sm font-semibold text-stone-600 dark:text-stone-300 uppercase tracking-wide">
         Ayah Range
       </label>
       <div className="flex items-center gap-3">
         <div className="flex flex-col flex-1 gap-1">
-          <span className="text-xs text-stone-500">From</span>
+          <span className="text-xs text-stone-500 dark:text-stone-400">From</span>
           <input
             type="number"
             min={1}
             max={max}
             value={startAyah}
             onChange={(e) => handleStart(Number(e.target.value))}
-            className="px-3 py-2 rounded-lg border border-stone-200 text-sm text-center focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white"
+            className="px-3 py-2 rounded-lg border border-stone-200 dark:border-stone-700 text-sm text-center text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-emerald-400 dark:focus:ring-emerald-500 bg-white dark:bg-stone-800/70"
           />
         </div>
-        <span className="mt-5 text-stone-400">—</span>
+        <span className="mt-5 text-stone-400 dark:text-stone-500">—</span>
         <div className="flex flex-col flex-1 gap-1">
-          <span className="text-xs text-stone-500">To</span>
+          <span className="text-xs text-stone-500 dark:text-stone-400">To</span>
           <input
             type="number"
             min={startAyah}
             max={max}
             value={endAyah}
             onChange={(e) => handleEnd(Number(e.target.value))}
-            className="px-3 py-2 rounded-lg border border-stone-200 text-sm text-center focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white"
+            className="px-3 py-2 rounded-lg border border-stone-200 dark:border-stone-700 text-sm text-center text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-emerald-400 dark:focus:ring-emerald-500 bg-white dark:bg-stone-800/70"
           />
         </div>
       </div>
-      <p className="text-xs text-emerald-700 font-medium">
+      <p className="text-xs text-emerald-700 dark:text-emerald-400 font-medium">
         Looping: {rangeLabel}
       </p>
     </div>

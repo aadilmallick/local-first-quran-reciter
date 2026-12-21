@@ -2,9 +2,38 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      (function () {
+        var content = "light dark";
+        try {
+          var raw = localStorage.getItem("quran_memorizer_ui_settings");
+          if (raw) {
+            var parsed = JSON.parse(raw);
+            if (parsed && (parsed.theme === "light" || parsed.theme === "dark")) {
+              content = parsed.theme;
+            }
+          }
+        } catch (e) {}
+        var meta = document.querySelector('meta[name="color-scheme"]');
+        if (meta) meta.setAttribute("content", content);
+        var isDark =
+          content === "dark" ||
+          (content === "light dark" &&
+            window.matchMedia &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.classList.toggle("dark", isDark);
+      })();
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>local-first-quran-reciter</title>
+    <meta
+      name="description"
+      content="Local-first Quran memorization and audio loop reciter with offline support and Apple CarPlay compatibility."
+    />
+    <meta name="theme-color" content="#059669" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/quran-180x180.png" />
+    <title>Quran Loop Memorizer</title>
   </head>
   <body>
     <div id="root"></div>

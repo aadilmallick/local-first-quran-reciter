@@ -6,15 +6,19 @@ export function useKeyboardShortcuts(
   player: UseAudioPlayerResult,
   totalAyahs: number,
 ) {
+  const playerRef = useRef(player);
   const totalAyahsRef = useRef(totalAyahs);
+
   useLayoutEffect(() => {
+    playerRef.current = player;
     totalAyahsRef.current = totalAyahs;
   });
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       // prevent keyboard shortcuts when focused on input, select, or textarea elements
-      const tag = (e.target as HTMLElement).tagName;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
       if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
 
       // prevent keyboard shortcuts when no ayahs are loaded
@@ -26,22 +30,22 @@ export function useKeyboardShortcuts(
       if (e.code === "Space") {
         e.preventDefault();
         if (!isPlaying) {
-          player.play();
+          playerRef.current.play();
         } else {
-          player.pause();
+          playerRef.current.pause();
         }
       } else if (e.code === "ArrowRight") {
         // right arrow: next ayah
         e.preventDefault();
-        player.nextAyah();
+        playerRef.current.nextAyah();
       } else if (e.code === "ArrowLeft") {
         // left arrow: previous ayah
         e.preventDefault();
-        player.prevAyah();
+        playerRef.current.prevAyah();
       }
     };
 
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [player]);
+  }, []);
 }

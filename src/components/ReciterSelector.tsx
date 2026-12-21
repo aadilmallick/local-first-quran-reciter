@@ -6,7 +6,7 @@ export function ReciterSelector() {
 
   return (
     <div className="flex flex-col gap-2">
-      <label className="text-sm font-semibold text-stone-600 uppercase tracking-wide">
+      <label className="text-sm font-semibold text-stone-600 dark:text-stone-300 uppercase tracking-wide">
         Reciter
       </label>
       <select
@@ -15,10 +15,14 @@ export function ReciterSelector() {
           const reciter = RECITERS.find((r) => r.id === e.target.value);
           if (reciter) setSelectedReciter(reciter);
         }}
-        className="px-3 py-2 rounded-lg border border-stone-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white"
+        className="px-3 py-2 rounded-lg border border-stone-200 dark:border-stone-700 text-sm text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-emerald-400 dark:focus:ring-emerald-500 bg-white dark:bg-stone-800/70"
       >
         {RECITERS.map((r) => (
-          <option key={r.id} value={r.id}>
+          <option
+            key={r.id}
+            value={r.id}
+            className="bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100"
+          >
             {r.name}{r.style ? ` · ${r.style}` : ""}
           </option>
         ))}

@@ -6,6 +6,17 @@ export class MediaSessionManager {
         navigator.mediaSession.metadata = metadata;
     }
 
+    private setHandler(
+        action: MediaSessionAction,
+        handler: MediaSessionActionHandler | null,
+    ) {
+        try {
+            navigator.mediaSession.setActionHandler(action, handler);
+        } catch {
+            // Unsupported action on this browser/platform (e.g. older iOS Safari)
+        }
+    }
+
     setMetadata(metadata: MediaMetadata) {
         navigator.mediaSession.metadata = metadata;
     }
@@ -14,51 +25,83 @@ export class MediaSessionManager {
         navigator.mediaSession.playbackState = state;
     }
 
+    setPositionState(state?: MediaPositionState) {
+        if (typeof navigator.mediaSession.setPositionState !== "function") {
+            return;
+        }
+        try {
+            if (!state) {
+                navigator.mediaSession.setPositionState();
+                return;
+            }
+            const { duration, playbackRate = 1, position = 0 } = state;
+            if (
+                duration === undefined ||
+                !Number.isFinite(duration) ||
+                duration <= 0 ||
+                !Number.isFinite(position) ||
+                !Number.isFinite(playbackRate) ||
+                playbackRate <= 0
+            ) {
+                return;
+            }
+            const clampedPosition = Math.min(Math.max(0, position), duration);
+            navigator.mediaSession.setPositionState({
+                duration,
+                playbackRate,
+                position: clampedPosition,
+            });
+        } catch {
+            // Ignore InvalidStateError / TypeError on browsers with strict validation
+        }
+    }
+
     static isAPIAvailable() {
-        return "mediaSession" in navigator;
+        return typeof navigator !== "undefined" && "mediaSession" in navigator;
     }
 
-    onPlay(cb: () => void) {
-        navigator.mediaSession.setActionHandler("play", cb);
+    onPlay(cb: MediaSessionActionHandler) {
+        this.setHandler("play", cb);
     }
 
-    onPause(cb: () => void) {
-        navigator.mediaSession.setActionHandler("pause", cb);
+    onPause(cb: MediaSessionActionHandler) {
+        this.setHandler("pause", cb);
     }
 
-    onStop(cb: () => void) {
-        navigator.mediaSession.setActionHandler("stop", cb);
+    onStop(cb: MediaSessionActionHandler) {
+        this.setHandler("stop", cb);
     }
 
-    onSeekBackward(cb: (event: MediaSessionActionDetails) => void) {
-        navigator.mediaSession.setActionHandler("seekbackward", cb);
+    onSeekBackward(cb: MediaSessionActionHandler) {
+        this.setHandler("seekbackward", cb);
     }
 
-    onSeekForward(cb: (event: MediaSessionActionDetails) => void) {
-        navigator.mediaSession.setActionHandler("seekforward", cb);
+    onSeekForward(cb: MediaSessionActionHandler) {
+        this.setHandler("seekforward", cb);
     }
 
-    onSeekTo(cb: (event: MediaSessionActionDetails) => void) {
-        navigator.mediaSession.setActionHandler("seekto", cb);
+    onSeekTo(cb: MediaSessionActionHandler) {
+        this.setHandler("seekto", cb);
     }
 
-    onPreviousTrack(cb: () => void) {
-        navigator.mediaSession.setActionHandler("previoustrack", cb);
+    onPreviousTrack(cb: MediaSessionActionHandler) {
+        this.setHandler("previoustrack", cb);
     }
 
-    onNextTrack(cb: () => void) {
-        navigator.mediaSession.setActionHandler("nexttrack", cb);
+    onNextTrack(cb: MediaSessionActionHandler) {
+        this.setHandler("nexttrack", cb);
     }
 
     destroy() {
         navigator.mediaSession.metadata = null;
-        navigator.mediaSession.setActionHandler("play", null);
-        navigator.mediaSession.setActionHandler("pause", null);
-        navigator.mediaSession.setActionHandler("stop", null);
-        navigator.mediaSession.setActionHandler("seekbackward", null);
-        navigator.mediaSession.setActionHandler("seekforward", null);
-        navigator.mediaSession.setActionHandler("seekto", null);
-        navigator.mediaSession.setActionHandler("previoustrack", null);
-        navigator.mediaSession.setActionHandler("nexttrack", null);
+        this.setPositionState();
+        this.setHandler("play", null);
+        this.setHandler("pause", null);
+        this.setHandler("stop", null);
+        this.setHandler("seekbackward", null);
+        this.setHandler("seekforward", null);
+        this.setHandler("seekto", null);
+        this.setHandler("previoustrack", null);
+        this.setHandler("nexttrack", null);
     }
 }
