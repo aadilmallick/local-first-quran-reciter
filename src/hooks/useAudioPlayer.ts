@@ -67,6 +67,11 @@ export function useAudioPlayer(
   const isWaitingForAyahsRef = useRef(false);
   const lastLoadedUrlRef = useRef<string | null>(null);
   const playRequestIdRef = useRef(0);
+  const activatedByNavRef = useRef<{
+    ayahs: AyahAudio[];
+    index: number;
+    url: string;
+  } | null>(null);
 
   const repeatCountRef = useRef(0);
   const isPausingRef = useRef(false);
@@ -188,6 +193,11 @@ export function useAudioPlayer(
       if (!audio || !ayah || !ayah.audioUrl) return;
 
       isWaitingForAyahsRef.current = false;
+      activatedByNavRef.current = {
+        ayahs: list,
+        index,
+        url: ayah.audioUrl,
+      };
       const sameUrl =
         lastLoadedUrlRef.current === ayah.audioUrl &&
         Boolean(audio.getAttribute("src"));
@@ -232,6 +242,7 @@ export function useAudioPlayer(
         onDone();
         return;
       }
+      activatedByNavRef.current = null;
       isBismillahPlayingRef.current = true;
       afterBismillahRef.current = onDone;
       setIsBismillahPlaying(true);
@@ -264,6 +275,7 @@ export function useAudioPlayer(
       // and CarPlay do not relinquish the active AVAudioSession / Now Playing lock.
       playRequestIdRef.current++;
       clearPauseTimer();
+      activatedByNavRef.current = null;
       isBismillahPlayingRef.current = false;
       afterBismillahRef.current = null;
       isWaitingForAyahsRef.current = true;
@@ -277,23 +289,35 @@ export function useAudioPlayer(
     const ayah = ayahs[currentAyahIndex];
     if (!ayah || !ayah.audioUrl) return;
 
-    const alreadyLoaded =
+    const navActivated = activatedByNavRef.current;
+    const isActivatedByNav =
+      navActivated !== null &&
+      navActivated.ayahs === ayahs &&
+      navActivated.index === currentAyahIndex &&
+      navActivated.url === ayah.audioUrl;
+    activatedByNavRef.current = null;
+
+    if (
+      isActivatedByNav &&
       lastLoadedUrlRef.current === ayah.audioUrl &&
       Boolean(audio.getAttribute("src")) &&
       !isWaitingForAyahsRef.current &&
-      !isBismillahPlayingRef.current;
-    if (alreadyLoaded) {
-      if (!usePlaybackStore.getState().isPlaying) {
-        pauseAudioInternally(audio);
-      }
+      !isBismillahPlayingRef.current
+    ) {
       preloadNextAyah(currentAyahIndex);
       return;
     }
 
     const wasPlaying = usePlaybackStore.getState().isPlaying && !isPausingRef.current;
+    playRequestIdRef.current++;
+    clearPauseTimer();
     isBismillahPlayingRef.current = false;
     afterBismillahRef.current = null;
     isWaitingForAyahsRef.current = false;
+
+    if (!wasPlaying) {
+      pauseAudioInternally(audio);
+    }
 
     if (lastLoadedUrlRef.current !== ayah.audioUrl || !audio.getAttribute("src")) {
       loadSourceOnAudio(ayah.audioUrl);
@@ -307,8 +331,6 @@ export function useAudioPlayer(
 
     if (wasPlaying) {
       safePlay(audio);
-    } else {
-      pauseAudioInternally(audio);
     }
 
     preloadNextAyah(currentAyahIndex);
@@ -583,6 +605,7 @@ export function useAudioPlayer(
     if (audioRef.current) {
       pauseAudioInternally(audioRef.current);
     }
+    setIsBuffering(false);
     setIsPlaying(false);
     bumpPositionSync();
   }, [bumpPositionSync, clearPauseTimer, pauseAudioInternally, setIsPlaying]);
@@ -591,7 +614,9 @@ export function useAudioPlayer(
     playRequestIdRef.current++;
     clearPauseTimer();
     clearBismillahState();
+    activatedByNavRef.current = null;
     repeatCountRef.current = 0;
+    setIsBuffering(false);
     setIsPlaying(false);
     setCurrentAyahIndex(0);
 
@@ -675,6 +700,7 @@ export function useAudioPlayer(
     playRequestIdRef.current++;
     clearPauseTimer();
     clearBismillahState();
+    activatedByNavRef.current = null;
     repeatCountRef.current = 0;
     storeNextSurah({ preservePlaying: usePlaybackStore.getState().isPlaying });
   }, [clearBismillahState, clearPauseTimer, storeNextSurah]);
@@ -683,6 +709,7 @@ export function useAudioPlayer(
     playRequestIdRef.current++;
     clearPauseTimer();
     clearBismillahState();
+    activatedByNavRef.current = null;
     repeatCountRef.current = 0;
     storePrevSurah({ preservePlaying: usePlaybackStore.getState().isPlaying });
   }, [clearBismillahState, clearPauseTimer, storePrevSurah]);
