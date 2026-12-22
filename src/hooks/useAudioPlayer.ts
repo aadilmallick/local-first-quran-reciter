@@ -283,6 +283,9 @@ export function useAudioPlayer(
       !isWaitingForAyahsRef.current &&
       !isBismillahPlayingRef.current;
     if (alreadyLoaded) {
+      if (!usePlaybackStore.getState().isPlaying) {
+        pauseAudioInternally(audio);
+      }
       preloadNextAyah(currentAyahIndex);
       return;
     }
