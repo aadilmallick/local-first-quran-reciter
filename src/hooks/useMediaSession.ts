@@ -111,11 +111,13 @@ export const useMediaSession = (audioPlayerResult: UseAudioPlayerResult) => {
         manager.onStop(() => {
             playerActionsRef.current?.stop();
         });
-        // On iOS Safari / Lock Screen / CarPlay (MPRemoteCommandCenter), registering
-        // seekbackward/seekforward hides previoustrack/nexttrack and replaces them with
-        // +/-10s skip buttons. Explicitly clear seek handlers so track buttons stay visible.
-        manager.clearHandler("seekbackward");
-        manager.clearHandler("seekforward");
+        // Map both track and seek buttons to ayah navigation for consistent behavior.
+        manager.onSeekBackward(() => {
+            playerActionsRef.current?.prevAyah();
+        });
+        manager.onSeekForward(() => {
+            playerActionsRef.current?.nextAyah();
+        });
         manager.onPreviousTrack(() => {
             playerActionsRef.current?.prevAyah();
         });
@@ -152,6 +154,7 @@ export const useMediaSession = (audioPlayerResult: UseAudioPlayerResult) => {
                 isBismillahPlaying,
             ),
         );
+        m.setState(usePlaybackStore.getState().isPlaying ? "playing" : "paused");
     }, [
         selectedSurah,
         selectedReciter,
@@ -168,7 +171,7 @@ export const useMediaSession = (audioPlayerResult: UseAudioPlayerResult) => {
     }, [isPlaying]);
 
     // Sync position state only on discrete media events (metadata, seek, play/pause, ratechange)
-    // and never clear it transiently while switching tracks so CarPlay's scrubber does not flicker.
+    // and track transitions; never clear it transiently while switching tracks so CarPlay's scrubber does not flicker.
     useEffect(() => {
         const m = mediaSessionManagerRef.current;
         if (!m) return;
@@ -178,5 +181,13 @@ export const useMediaSession = (audioPlayerResult: UseAudioPlayerResult) => {
         } else if (!hasActiveTrack) {
             m.setPositionState();
         }
-    }, [positionSyncNonce, playbackRate, isPlaying, hasActiveTrack, getPositionState]);
+    }, [
+        positionSyncNonce,
+        playbackRate,
+        isPlaying,
+        hasActiveTrack,
+        currentAyahNumber,
+        isBismillahPlaying,
+        getPositionState,
+    ]);
 };

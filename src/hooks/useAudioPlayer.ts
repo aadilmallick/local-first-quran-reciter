@@ -469,6 +469,7 @@ export function useAudioPlayer(
     // Sync external OS / CarPlay / headphone interruptions back to store state.
     const onPlaying = () => {
       if (audio.paused) return;
+      expectedPauseCountRef.current = 0;
       setIsBuffering(false);
       if (!usePlaybackStore.getState().isPlaying) {
         setIsPlaying(true);
@@ -576,6 +577,18 @@ export function useAudioPlayer(
     const ayah = list[index];
     if (!ayah || !ayah.audioUrl) return;
 
+    if (
+      !audio.paused &&
+      lastLoadedUrlRef.current === ayah.audioUrl &&
+      !isWaitingForAyahsRef.current &&
+      !isBismillahPlayingRef.current
+    ) {
+      clearPauseTimer();
+      setIsPlaying(true);
+      bumpPositionSync();
+      return;
+    }
+
     clearPauseTimer();
     setIsPlaying(true);
 
@@ -597,7 +610,14 @@ export function useAudioPlayer(
     }
 
     activateAyah(list, index, true, false);
-  }, [activateAyah, clearPauseTimer, safePlay, setIsPlaying, startBismillahThen]);
+  }, [
+    activateAyah,
+    bumpPositionSync,
+    clearPauseTimer,
+    safePlay,
+    setIsPlaying,
+    startBismillahThen,
+  ]);
 
   const pause = useCallback(() => {
     playRequestIdRef.current++;
