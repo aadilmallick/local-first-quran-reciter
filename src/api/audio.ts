@@ -29,9 +29,11 @@ const AlquranMultiEditionResponseSchema = z.object({
 export async function getAyahAudioForSurah({
   surahNumber,
   reciterId,
+  signal,
 }: {
   surahNumber: number;
   reciterId: string;
+  signal?: AbortSignal;
 }): Promise<AyahAudio[]> {
   const reciter = getReciterById(reciterId);
   if (!reciter) {
@@ -46,12 +48,18 @@ export async function getAyahAudioForSurah({
 
   let json: unknown;
   try {
-    const res = await fetch(url);
+    const res = await fetch(url, { signal });
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}: ${res.statusText}`);
     }
     json = await res.json();
   } catch (err) {
+    if (
+      signal?.aborted ||
+      (err instanceof DOMException && err.name === "AbortError")
+    ) {
+      throw err;
+    }
     // If this throws with a CORS or network error, add a proxy prefix to BASE_URL above.
     throw new Error(
       `Failed to fetch audio for surah ${surahNumber}: ${

@@ -86,7 +86,7 @@ export default defineConfig(({ command, mode }) => {
               },
               workbox: {
                 globPatterns: [
-                  "**/*.{js,css,html,ico,png,svg,mp3,woff,woff2,json}",
+                  "**/*.{js,css,html,ico,png,svg,woff,woff2,json}",
                 ],
                 cleanupOutdatedCaches: true,
                 clientsClaim: true,
@@ -110,30 +110,19 @@ export default defineConfig(({ command, mode }) => {
                       },
                     },
                   },
-                  {
-                    urlPattern: ({ url }) =>
-                      url.hostname === "cdn.islamic.network",
-                    handler: "CacheFirst",
-                    options: {
-                      cacheName: "quran-audio-cache",
-                      rangeRequests: true,
-                      cacheableResponse: {
-                        statuses: [0, 200],
-                      },
-                      expiration: {
-                        maxEntries: 1000,
-                        maxAgeSeconds: 60 * 60 * 24 * 365,
-                      },
-                    },
-                  },
+                  // Do NOT intercept cdn.islamic.network audio with Workbox RangeRequestsPlugin:
+                  // the CDN lacks Access-Control-Allow-Origin so <audio> receives opaque (status 0)
+                  // responses. Workbox's RangeRequestsPlugin reads opaque response.blob() as 0 bytes
+                  // and replies with Content-Range: bytes 0--1/0, causing MEDIA_ELEMENT_ERROR (code 4)
+                  // on replay/back-skip. The CDN already sends Cache-Control: max-age=6048000 and
+                  // Accept-Ranges: bytes, so native browser HTTP caching handles range requests cleanly.
                   {
                     urlPattern: ({ request, sameOrigin }) =>
                       sameOrigin &&
                       (request.destination === "script" ||
                         request.destination === "style" ||
                         request.destination === "image" ||
-                        request.destination === "font" ||
-                        request.destination === "audio"),
+                        request.destination === "font"),
                     handler: "CacheFirst",
                     options: {
                       cacheName: "static-assets-cache",
